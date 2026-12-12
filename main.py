@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """64-Maze Blitz: shortest path in grid mazes.
 
-File IO: reads the unique *.in file in /input (override with INPUT_DIR),
-writes /output/<name>.out (override with OUTPUT_DIR).
+File IO: reads the unique *.in file in MAKEFUN_INPUT_DIR (fallback
+INPUT_DIR, then /input), writes <name>.out in MAKEFUN_OUTPUT_DIR
+(fallback OUTPUT_DIR, then /output).
 
 Each maze is one big-integer bitmask (bit r*C+c = cell).  Bidirectional
 BFS expands whole frontier layers with a few big-int shifts, always
@@ -80,8 +81,10 @@ def solve_maze(rows, R, C):
 
 
 def main():
-    in_dir = os.environ.get("INPUT_DIR", "/input")
-    out_dir = os.environ.get("OUTPUT_DIR", "/output")
+    in_dir = os.environ.get("MAKEFUN_INPUT_DIR") or \
+        os.environ.get("INPUT_DIR", "/input")
+    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR") or \
+        os.environ.get("OUTPUT_DIR", "/output")
     path = glob(in_dir + "/*.in")[0]
     with open(path, "rb") as fh:
         lines = fh.read().splitlines()
