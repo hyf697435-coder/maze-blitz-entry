@@ -5,79 +5,63 @@ File IO: reads the unique *.in file in MAKEFUN_INPUT_DIR (fallback
 INPUT_DIR, then /input), writes <name>.out in MAKEFUN_OUTPUT_DIR
 (fallback OUTPUT_DIR, then /output).
 
-Each maze is one big-integer bitmask (bit r*C+c = cell).  Bidirectional
-BFS expands whole frontier layers with a few big-int shifts, always
-expanding the smaller frontier.  The first time an expansion reaches
-the other side's visited set, dist_f + dist_b is exact: any cell in
-the intersection has a predecessor in the expanding side's visited
-set, which (visited sets being disjoint before the expansion) forces
-its distance from the far end to equal that side's current depth.
+Each maze becomes one big-integer bitmask: rows joined with "\n"
+(plus a trailing newline) give a string s of width W = C + 1 per
+row, and bit r*W+c of `free` is cell (r, c).  The newline column
+is a zero padding bit that naturally prevents left/right wrap, so
+no column edge masks are needed.  Bidirectional BFS expands whole
+frontier layers with a few big-int shifts, always expanding the
+smaller frontier (sizes cached, counted once per new layer).
+Available-cell sets are maintained by xor, never by ~mask.
 Standard library only.
 """
 
 import os
-from glob import glob
 
-# Byte translation: '#' -> '0', everything else -> '1'.
-_TABLE = bytes(48 if i == 35 else 49 for i in range(256))
+# '#' and '\n' -> '0', everything else -> '1'.
+_TABLE = bytes(48 if i in (35, 10) else 49 for i in range(256))
 
 
-def solve_maze(rows, R, C):
-    free = 0
-    start = target = -1
-    for r, row in enumerate(rows):
-        # Bit c of the row mask must be column c, so reverse the row
-        # before parsing it as a binary number.
-        bits = row.translate(_TABLE)[::-1]
-        free |= int(bits, 2) << (r * C)
-        s = row.find(b"S")
-        if s >= 0:
-            start = r * C + s
-        e = row.find(b"E")
-        if e >= 0:
-            target = r * C + e
-
-    # Column edge masks via the geometric-series identity:
-    # bits 0, C, 2C, ... = (2**(R*C) - 1) // (2**C - 1).
-    left_edge = ((1 << (R * C)) - 1) // ((1 << C) - 1)
-    not_left = ~left_edge
-    not_right = ~(left_edge << (C - 1))
-
-    frontier_f = 1 << start
-    frontier_b = 1 << target
+def solve_maze(rows, C, _bit_count=int.bit_count):
+    s = b"\n".join(rows) + b"\n"
+    W = C + 1
+    free = int(s.translate(_TABLE)[::-1], 2)
+    frontier_f = 1 << s.find(b"S")
+    frontier_b = 1 << s.find(b"E")
     visited_f = frontier_f
     visited_b = frontier_b
+    avail_f = free ^ frontier_f
+    avail_b = free ^ frontier_b
+    count_f = 1
+    count_b = 1
     dist_f = 0
     dist_b = 0
 
-    while frontier_f and frontier_b:
-        if frontier_f.bit_count() <= frontier_b.bit_count():
-            frontier = frontier_f
-            nxt = (
-                ((frontier & not_right) << 1)
-                | ((frontier & not_left) >> 1)
-                | (frontier << C)
-                | (frontier >> C)
-            ) & free & ~visited_f
+    while True:
+        if count_f <= count_b:
+            f = frontier_f
+            nxt = ((f << 1) | (f >> 1) | (f << W) | (f >> W)) & avail_f
             dist_f += 1
             if nxt & visited_b:
                 return dist_f + dist_b
+            if not nxt:
+                return -1
             visited_f |= nxt
+            avail_f ^= nxt
             frontier_f = nxt
+            count_f = _bit_count(nxt)
         else:
-            frontier = frontier_b
-            nxt = (
-                ((frontier & not_right) << 1)
-                | ((frontier & not_left) >> 1)
-                | (frontier << C)
-                | (frontier >> C)
-            ) & free & ~visited_b
+            f = frontier_b
+            nxt = ((f << 1) | (f >> 1) | (f << W) | (f >> W)) & avail_b
             dist_b += 1
             if nxt & visited_f:
                 return dist_f + dist_b
+            if not nxt:
+                return -1
             visited_b |= nxt
+            avail_b ^= nxt
             frontier_b = nxt
-    return -1
+            count_b = _bit_count(nxt)
 
 
 def main():
@@ -85,35 +69,27 @@ def main():
         os.environ.get("INPUT_DIR", "/input")
     out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR") or \
         os.environ.get("OUTPUT_DIR", "/output")
-    path = glob(in_dir + "/*.in")[0]
-    with open(path, "rb") as fh:
-        lines = fh.read().splitlines()
+    name = next(f for f in os.listdir(in_dir) if f.endswith(".in"))
+    with open(os.path.join(in_dir, name), "rb") as fh:
+        tokens = fh.read().split()
 
-    idx = 0
-    while idx < len(lines) and not lines[idx].strip():
-        idx += 1
-    t = int(lines[idx])
-    idx += 1
+    idx = 1
     out = []
-    for _ in range(t):
-        while idx < len(lines) and not lines[idx].strip():
-            idx += 1
-        r_str, c_str = lines[idx].split()
-        R, C = int(r_str), int(c_str)
-        idx += 1
-        rows = []
-        for _ in range(R):
-            row = lines[idx].strip()
-            idx += 1
-            if len(row) < C:  # defensive: pad short rows with walls
-                row = row + b"#" * (C - len(row))
-            rows.append(row[:C])
-        out.append(str(solve_maze(rows, R, C)))
+    for _ in range(int(tokens[0])):
+        R = int(tokens[idx])
+        C = int(tokens[idx + 1])
+        idx += 2
+        rows = tokens[idx:idx + R]
+        idx += R
+        out.append(str(solve_maze(rows, C)))
 
-    os.makedirs(out_dir, exist_ok=True)
-    name = os.path.basename(path)[:-3] + ".out"
-    with open(os.path.join(out_dir, name), "w") as fh:
-        fh.write("\n".join(out))
+    try:
+        with open(os.path.join(out_dir, name[:-3] + ".out"), "w") as fh:
+            fh.write("\n".join(out))
+    except FileNotFoundError:
+        os.makedirs(out_dir, exist_ok=True)
+        with open(os.path.join(out_dir, name[:-3] + ".out"), "w") as fh:
+            fh.write("\n".join(out))
 
 
 if __name__ == "__main__":
